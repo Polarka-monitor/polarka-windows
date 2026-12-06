@@ -43,7 +43,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Compress-Archive -Path dist\Polarka -DestinationPath "dist\Polarka-$v-windows-x86_64.zip"
           Copy-Item third_party\ironminer-1.0.23\truenorth-ironminer-ironminer-v1.0.23.tar.gz dist\
-          Get-ChildItem dist -File | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } | Set-Content -Encoding ascii dist\SHA256SUMS
+          # LF line ends, so that sha256sum -c and shasum -c read it too (0.1.0 went out with CR LF)
+          $lines = Get-ChildItem dist -File | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name }
+          [IO.File]::WriteAllText("$PWD\dist\SHA256SUMS", (($lines -join "`n") + "`n"))
           Get-Content dist\SHA256SUMS
       - uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882  # v4.4.3
         with:
