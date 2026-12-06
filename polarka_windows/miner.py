@@ -3,9 +3,13 @@
 The miner is not part of this program: it is started as cpuminer.exe from the folder next to it, with its own
 licence and source (see THIRD_PARTY.md), and stopped again. What it does is read from its own API on 127.0.0.1
 ("summary": hash rate, accepted and rejected shares) and from its log lines.
+
+On Windows the miner runs in a job object that ends it when this program ends, however it ends (closed, killed
+in Task Manager, crashed): a miner must never be left running without a window (review, 6 December 2026).
 """
 
 import collections
+import ctypes
 import os
 import socket
 import subprocess
@@ -18,10 +22,14 @@ API_PORT = 4048
 LOG_LINES = 300
 
 
+def frozen():
+    return bool(getattr(sys, "frozen", False))
+
+
 def miner_path():
-    """cpuminer.exe next to the program (PyInstaller unpacks it there), or POLARKA_MINER for development."""
+    """cpuminer.exe in the ironminer folder beside the program; POLARKA_MINER only in development."""
     given = os.environ.get("POLARKA_MINER")
-    if given:
+    if given and not frozen():
         return given
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     name = "cpuminer.exe" if sys.platform == "win32" else "cpuminer"
@@ -68,7 +76,53 @@ def notice_of(line):
         return "LARGE_PAGES"
     if "stratum connection failed" in low or "connection refused" in low or "failed to connect" in low:
         return "NO_POOL"
+    if "address already in use" in low or ("api" in low and "bind" in low and "fail" in low):
+        return "PORT_BUSY"
     return None
+
+
+# ---------------------------------------------------------------------------------------------------- job object
+
+class _Job:
+    """A Windows job object with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: its processes end when its last handle
+    closes, which Windows does when this program ends."""
+
+    def __init__(self):
+        from ctypes import wintypes
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.CreateJobObjectW.restype = wintypes.HANDLE
+        k.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+        k.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+        k.SetInformationJobObject.restype = wintypes.BOOL
+        k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        k.AssignProcessToJobObject.restype = wintypes.BOOL
+
+        class IO(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_ulonglong) for n in ("r", "w", "o", "rb", "wb", "ob")]
+
+        class Basic(ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_longlong), ("PerJobUserTimeLimit", ctypes.c_longlong),
+                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD), ("SchedulingClass", wintypes.DWORD)]
+
+        class Extended(ctypes.Structure):
+            _fields_ = [("Basic", Basic), ("Io", IO), ("ProcessMemoryLimit", ctypes.c_size_t),
+                        ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                        ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+        self.k = k
+        self.handle = k.CreateJobObjectW(None, None)
+        if not self.handle:
+            raise OSError("CreateJobObject failed (%d)" % ctypes.get_last_error())
+        info = Extended()
+        info.Basic.LimitFlags = 0x2000          # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not k.SetInformationJobObject(self.handle, 9, ctypes.byref(info), ctypes.sizeof(info)):   # Extended info
+            raise OSError("SetInformationJobObject failed (%d)" % ctypes.get_last_error())
+
+    def add(self, proc):
+        if not self.k.AssignProcessToJobObject(self.handle, int(proc._handle)):
+            raise OSError("AssignProcessToJobObject failed (%d)" % ctypes.get_last_error())
 
 
 class Miner:
@@ -78,10 +132,19 @@ class Miner:
         self.lines = collections.deque(maxlen=LOG_LINES)
         self.notices = set()
         self._lock = threading.Lock()
+        self._job = None
         self.started = None
+        self.stopped_by_us = True
 
     def running(self):
         return self.proc is not None and self.proc.poll() is None
+
+    def ended_by_itself(self):
+        """The exit code when the miner ended without being stopped, else None."""
+        if self.proc is not None and not self.stopped_by_us:
+            code = self.proc.poll()
+            return code
+        return None
 
     def start(self, address, threads):
         if self.running():
@@ -92,42 +155,51 @@ class Miner:
         flags = 0
         if sys.platform == "win32":
             flags = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS
+            if self._job is None:
+                self._job = _Job()
         self.lines.clear()
         self.notices.clear()
-        self.proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                     creationflags=flags, cwd=os.path.dirname(args[0]) or None)
-        self.started = time.time()
-        threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
+        proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                creationflags=flags, cwd=os.path.dirname(args[0]) or None)
+        if sys.platform == "win32":
+            try:
+                self._job.add(proc)             # cpuminer starts no processes of its own, so this is in time
+            except OSError:
+                proc.kill()
+                proc.wait(5)
+                raise
+        self.proc, self.stopped_by_us, self.started = proc, False, time.time()
+        threading.Thread(target=self._read, args=(proc,), daemon=True).start()
 
     def _read(self, proc):
         try:
-            self._lines_of(proc)
-        except (ValueError, OSError):        # the pipe was closed by stop()
+            for raw in iter(proc.stdout.readline, b""):
+                line = raw.decode("utf-8", "replace").rstrip()
+                if not line:
+                    continue
+                with self._lock:
+                    self.lines.append(line)
+                    n = notice_of(line)
+                    if n:
+                        self.notices.add(n)
+        except (ValueError, OSError):           # the pipe was closed by stop()
             pass
 
-    def _lines_of(self, proc):
-        for raw in iter(proc.stdout.readline, b""):
-            line = raw.decode("utf-8", "replace").rstrip()
-            if not line:
-                continue
-            with self._lock:
-                self.lines.append(line)
-                n = notice_of(line)
-                if n:
-                    self.notices.add(n)
-
     def stop(self, wait=5.0):
-        proc, self.proc = self.proc, None
-        if proc is None or proc.poll() is not None:
+        proc = self.proc
+        self.stopped_by_us = True
+        if proc is None:
             return
-        proc.terminate()
-        try:
-            proc.wait(wait)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait(wait)
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(wait)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(wait)
         if proc.stdout is not None:
             proc.stdout.close()
+        self.proc = None
 
     def summary(self, timeout=2.0):
         """What the miner's API says now, or {} when it does not answer."""
@@ -150,3 +222,4 @@ class Miner:
     def recent(self, n=60):
         with self._lock:
             return list(self.lines)[-n:]
+

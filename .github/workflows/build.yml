@@ -14,17 +14,17 @@ jobs:
   windows:
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b  # v5.3.0
         with:
-          python-version: "3.12"
-      - name: Tests (DPAPI for real)
+          python-version: "3.12.8"
+      - name: Tests (DPAPI, msvcrt locks and the journal for real)
         run: python -m unittest -v tests.test_core
       - name: IronMiner from third_party, checked
         run: python build/fetch_ironminer.py
-      - name: PyInstaller
+      - name: PyInstaller (pinned with hashes)
         run: |
-          python -m pip install pyinstaller==6.11.1
+          python -m pip install --require-hashes --no-deps -r build/requirements-build.txt
           pyinstaller --noconfirm build/polarka.spec
       - name: Self-test of the built program
         shell: pwsh
@@ -32,19 +32,20 @@ jobs:
           $p = Start-Process -FilePath dist\Polarka\Polarka.exe -ArgumentList "--selftest", "$env:RUNNER_TEMP\selftest.json" -Wait -PassThru
           Get-Content "$env:RUNNER_TEMP\selftest.json"
           if ($p.ExitCode -ne 0) { exit 1 }
-      - name: Installer (Inno Setup)
+      - name: Installer (Inno Setup, as installed on the runner image)
         shell: pwsh
         run: |
           $v = python -c "import polarka_windows; print(polarka_windows.__version__)"
           $env:POLARKA_VERSION = $v
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+          if (-not (Test-Path $iscc)) { Write-Error "Inno Setup 6 is not on this runner"; exit 1 }
           & $iscc build\polarka.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           Compress-Archive -Path dist\Polarka -DestinationPath "dist\Polarka-$v-windows-x86_64.zip"
           Copy-Item third_party\ironminer-1.0.23\truenorth-ironminer-ironminer-v1.0.23.tar.gz dist\
           Get-ChildItem dist -File | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } | Set-Content -Encoding ascii dist\SHA256SUMS
           Get-Content dist\SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882  # v4.4.3
         with:
           name: polarka-windows
           path: |
@@ -60,7 +61,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16  # v4.1.8
         with:
           name: polarka-windows
           path: dist

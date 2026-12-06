@@ -3,7 +3,8 @@
 ## IronMiner (truenorth-ironminer) 1.0.23
 
 - Author: Ironfist (ironfist-2000), a fork of cpuminer-opt by JayDDee and earlier cpuminer authors.
-- Licence: GNU General Public License, version 2 (see `ironminer/COPYING` in the program's folder).
+- Licence: GNU General Public License, version 2 (see `ironminer\COPYING` beside Polarka.exe). `cpuminer.exe` is
+  built from that source together with the libraries it names (RandomX among them); their licences come with it.
 - Project: https://gitlab.com/ironfist-2000/truenorth-ironminer
 - What is shipped: `ironminer/cpuminer.exe` from the project's release `ironminer-v1.0.23`
   (`truenorth-ironminer-windows-x86_64.zip`, SHA-256

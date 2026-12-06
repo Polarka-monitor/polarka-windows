@@ -52,7 +52,9 @@ def main():
         f.write("IronMiner 1.0.23 is free software under the GNU GPL v2 (COPYING).\n"
                 "Its source code: https://gitlab.com/ironfist-2000/truenorth-ironminer/-/tree/ironminer-v1.0.23\n"
                 "and the file %s (SHA-256 %s), attached to the release of Polarka for Windows\n"
-                "and kept in https://github.com/Polarka-monitor/polarka-windows (third_party/).\n" % (TAR, want[TAR]))
+                "and kept in https://github.com/Polarka-monitor/polarka-windows (third_party/).\n"
+                "cpuminer.exe is built from that source together with the libraries it names (RandomX among them);\n"
+                "their licences come with that source.\n" % (TAR, want[TAR]))
     print("IronMiner ready in", OUT, sorted(os.listdir(OUT)))
 
 

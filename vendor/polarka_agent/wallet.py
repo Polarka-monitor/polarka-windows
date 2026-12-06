@@ -28,6 +28,11 @@ from decimal import Decimal, InvalidOperation
 from . import keys, tx
 from .server import MOVED, Server, ServerError, reason_code
 
+# Windows: without O_BINARY the C runtime turns each newline it is given into CR LF, after Python has already done
+# that, and the journal would read back with empty lines (review of Polarka for Windows, 6 December 2026)
+BINARY = getattr(os, "O_BINARY", 0)
+LOCK_WAIT = 60          # seconds another program may hold the wallet folder before this one gives up (Windows)
+
 GAP = 20                # unused addresses in a row after which a wallet is taken to end
 WINDOW = 40             # addresses of each kind that are looked at to begin with
 MAX_WINDOW = 200
@@ -65,8 +70,8 @@ def north(value):
 
 
 def _write_new(path, text, mode=0o600):
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
-    with os.fdopen(fd, "w") as f:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | BINARY, mode)
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
         f.flush()
         os.fsync(f.fileno())
@@ -81,7 +86,7 @@ class Wallet:
             raise Refused("NO_WALLET", "there is no wallet in %s" % self.folder)
         if os.name == "posix" and os.stat(path).st_mode & 0o077:       # Windows: the user's profile folder is the guard
             raise Refused("OPEN_FILE", "wallet.json can be read by others than its owner; set its mode to 600 first")
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             info = json.load(f)
         if info.get("version") != 1 or info.get("chain") not in keys.CHAINS:
             raise Refused("NO_WALLET", "wallet.json is not a wallet of this program")
@@ -139,17 +144,24 @@ class Wallet:
 
     def __enter__(self):
         """One program at a time works with a wallet folder."""
-        self._lock = os.fdopen(os.open(self._path("lock"), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), "a")
-        if fcntl is not None:
-            fcntl.flock(self._lock, fcntl.LOCK_EX)
-        else:
-            os.lseek(self._lock.fileno(), 0, os.SEEK_SET)
-            while True:
-                try:
-                    msvcrt.locking(self._lock.fileno(), msvcrt.LK_LOCK, 1)     # tries for about ten seconds
-                    break
-                except OSError:
-                    continue
+        lock = os.fdopen(os.open(self._path("lock"), os.O_WRONLY | os.O_APPEND | os.O_CREAT | BINARY, 0o600), "a")
+        try:
+            if fcntl is not None:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            else:
+                until = time.monotonic() + LOCK_WAIT
+                while True:
+                    os.lseek(lock.fileno(), 0, os.SEEK_SET)
+                    try:
+                        msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)     # tries for about ten seconds
+                        break
+                    except OSError:
+                        if time.monotonic() >= until:
+                            raise Refused("LOCKED", "another program is working with this wallet folder and does not let go")
+        except BaseException:
+            lock.close()
+            raise
+        self._lock = lock
         return self
 
     def __exit__(self, *a):
@@ -163,7 +175,7 @@ class Wallet:
 
     def _state(self):
         try:
-            with open(self._path("state.json")) as f:
+            with open(self._path("state.json"), encoding="utf-8") as f:
                 state = json.load(f)
             return state if isinstance(state, dict) else {}
         except (OSError, ValueError):
@@ -171,7 +183,7 @@ class Wallet:
 
     def _save_state(self, state):
         tmp = self._path("state.json.tmp")
-        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | BINARY, 0o600), "w", encoding="utf-8", newline="\n") as f:
             json.dump(state, f)
             f.flush()
             os.fsync(f.fileno())
@@ -180,7 +192,7 @@ class Wallet:
     def limits(self):
         """What the owner lets the wallet pay by itself, or None when there is no limits.json."""
         try:
-            with open(self._path("limits.json")) as f:
+            with open(self._path("limits.json"), encoding="utf-8") as f:
                 raw = json.load(f)
         except FileNotFoundError:
             return None
@@ -208,11 +220,13 @@ class Wallet:
         """The payments of this wallet, in the order they were made: id -> the record with its state."""
         payments = {}
         try:
-            with open(self._path("journal.jsonl")) as f:
+            with open(self._path("journal.jsonl"), encoding="utf-8") as f:
                 lines = f.read().splitlines()
         except FileNotFoundError:
             return payments
         for n, text in enumerate(lines, 1):
+            if not text.strip():
+                continue        # an empty line holds no event (a journal written on Windows before O_BINARY)
             try:
                 e = json.loads(text)
                 if e["event"] == "signed":
@@ -227,7 +241,8 @@ class Wallet:
         return payments
 
     def _note(self, event):
-        with os.fdopen(os.open(self._path("journal.jsonl"), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), "a") as f:
+        with os.fdopen(os.open(self._path("journal.jsonl"), os.O_WRONLY | os.O_APPEND | os.O_CREAT | BINARY, 0o600), "a",
+                       encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(event, separators=(",", ":")) + "\n")
             f.flush()
             if fcntl is not None and hasattr(fcntl, "F_FULLFSYNC"):       # macOS: fsync alone leaves the line in the drive's cache

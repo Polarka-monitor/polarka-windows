@@ -18,5 +18,6 @@ a = Analysis(
     excludes=["unittest", "pydoc", "test"],
 )
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Polarka", console=False, upx=False)
+# contents_directory ".": the ironminer folder, THIRD_PARTY.md and the licences sit beside Polarka.exe, as the texts say
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Polarka", console=False, upx=False, contents_directory=".")
 coll = COLLECT(exe, a.binaries, a.datas, name="Polarka", upx=False)

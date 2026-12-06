@@ -24,6 +24,16 @@ def selftest(report):
     Wallet.create(folder, "main", "https://api.northboundwallet.org", words=words, seal=seal.sealer("selftest password"))
     w = Wallet(folder, unseal=seal.unsealer("selftest password"))
     out["seal"] = w.account.address(0, 0) == keys.Account.from_words(words, "main").address(0, 0)
+    # the wallet's files as the program writes them on this system: the lock, and a journal read back
+    with w:
+        pass
+    with w:
+        pass
+    w._note({"event": "signed", "txid": "aa", "t": 1})
+    w._note({"event": "signed", "txid": "bb", "t": 2})
+    with open(os.path.join(folder, "journal.jsonl"), "rb") as f:
+        raw = f.read()
+    out["files"] = sorted(w._journal()) == ["aa", "bb"] and b"\r" not in raw
     try:
         Wallet(folder, unseal=seal.unsealer("another password"))
         out["wrong_password_refused"] = False
@@ -38,7 +48,8 @@ def selftest(report):
             out["miner_version"] = (r.stdout + r.stderr).decode("utf-8", "replace").strip().splitlines()[:2]
         except (OSError, subprocess.TimeoutExpired) as e:
             out["miner_version"] = "cannot run: %s" % e
-    out["ok"] = all(out[k] is True for k in ("words", "seal", "wrong_password_refused", "miner"))
+    out["miner_runs"] = isinstance(out.get("miner_version"), list) and any("IronMiner" in x for x in out["miner_version"])
+    out["ok"] = all(out[k] is True for k in ("words", "seal", "wrong_password_refused", "files", "miner", "miner_runs"))
     with open(report, "w") as f:
         json.dump(out, f, indent=1)
     return 0 if out["ok"] else 1

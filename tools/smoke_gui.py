@@ -52,9 +52,8 @@ def shot(name):
     print("==", name, flush=True)
     for t in texts_of(a.body, [])[:40]:
         print("   ", t.replace("\n", " | "))
-    if hasattr(a, "hist"):
+    if a.wallet is not None and hasattr(a, "hist"):
         print("    history rows:", len(a.hist.get_children()))
-    if hasattr(a, "log"):
         print("    miner log:", " / ".join(a.miner.recent(4)))
 
 
@@ -64,7 +63,7 @@ def later(ms, fn):
 
 words = keys.new_words(24)
 later(800, lambda: shot("1-welcome"))
-later(300, lambda: a.show_password("new"))
+later(300, lambda: a.show_password())
 later(500, lambda: shot("2-password"))
 later(300, lambda: a.show_words(words, "correct horse battery"))
 later(500, lambda: shot("3-words"))
@@ -73,13 +72,40 @@ later(500, lambda: shot("4-restore"))
 later(300, lambda: a.make_wallet(words, "correct horse battery", ttk.Button(root)))
 later(12000, lambda: shot("5-wallet"))
 later(300, lambda: a.body.winfo_children()[0].select(1))
-later(500, lambda: shot("6-send"))
+
+
+def try_send():
+    a.to_entry.insert(0, a.address)
+    a.amount_entry.insert(0, "1,000")
+    a.prepare_payment()                 # refused: thousands separator
+    a.amount_entry.delete(0, "end")
+    a.amount_entry.insert(0, "0,5")
+    a.prepare_payment()                 # refused by the wallet: nothing to spend
+
+
+later(300, try_send)
+later(6000, lambda: shot("6-send"))
 later(300, lambda: a.body.winfo_children()[0].select(2))
 later(300, lambda: a.toggle_mining())
 later(20000, lambda: shot("7-mining"))
 later(300, lambda: a.toggle_mining())
 later(300, lambda: a.body.winfo_children()[0].select(3))
 later(500, lambda: shot("8-about"))
+def relock():
+    a.wallet = None
+    a.start()
+
+
+def wrong_password():
+    entry = [w for w in a.body.winfo_children()[1].winfo_children() if isinstance(w, ttk.Entry)][0]
+    entry.insert(0, "a wrong password")
+    [w for w in a.body.winfo_children() if isinstance(w, ttk.Button)][0].invoke()
+
+
+later(300, relock)
+later(500, lambda: shot("9-unlock"))
+later(300, wrong_password)
+later(4000, lambda: shot("10-after-wrong"))
 later(300, root.destroy)
 
 

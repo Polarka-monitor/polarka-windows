@@ -7,7 +7,7 @@ import sys
 
 def data_dir():
     given = os.environ.get("POLARKA_WINDOWS_HOME")
-    if given:
+    if given and not getattr(sys, "frozen", False):       # a development switch; the released program ignores it
         return given
     if sys.platform == "win32":
         return os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "Polarka")

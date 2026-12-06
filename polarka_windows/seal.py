@@ -18,18 +18,21 @@ import hashlib
 import hmac
 import os
 import sys
+import unicodedata
 
 from polarka_agent.wallet import Refused
 
 SCHEME = "dpapi-scrypt-1"
 DEV_SCHEME = "dev-scrypt-1"
 N, R, P = 2 ** 15, 8, 1
-MIN_PASSWORD = 8
+MIN_PASSWORD = 10
 
 
 def _key(password, salt, n=N, r=R, p=P):
     if not isinstance(password, str) or len(password) < MIN_PASSWORD:
         raise Refused("PASSWORD", "the password has at least %d characters" % MIN_PASSWORD)
+    # Czech letters can come typed in two forms (composed or with a combining mark); both make the same key
+    password = unicodedata.normalize("NFC", password)
     return hashlib.scrypt(password.encode("utf-8"), salt=salt, n=n, r=r, p=p, maxmem=128 * 1024 * 1024, dklen=32)
 
 
@@ -65,6 +68,7 @@ if sys.platform == "win32":
         try:
             return ctypes.string_at(out.pbData, out.cbData)
         finally:
+            ctypes.memset(out.pbData, 0, out.cbData)        # the words do not stay behind in freed memory
             _kernel32.LocalFree(ctypes.cast(out.pbData, ctypes.c_void_p))
 
     def _protect(data, entropy):
@@ -135,7 +139,8 @@ def unsealer(password):
             blob = base64.b64decode(value["blob"], validate=True)
         except (KeyError, TypeError, ValueError):
             raise Refused("SEALED", "the sealed words in wallet.json cannot be read")
-        if not (2 ** 14 <= n <= 2 ** 20 and n & (n - 1) == 0 and 1 <= r <= 16 and 1 <= p <= 4 and len(salt) >= 16):
+        if (n, r, p) != (N, R, P) or len(salt) != 16:
+            # only the settings this program seals with: a changed file must not make the key weaker or the work endless
             raise Refused("SEALED", "the sealed words in wallet.json name settings this program does not use")
         key = _key(password, salt, n, r, p)
         if scheme == SCHEME and sys.platform == "win32":
