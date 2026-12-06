@@ -137,13 +137,14 @@ class Miner:
         self.stopped_by_us = True
 
     def running(self):
-        return self.proc is not None and self.proc.poll() is None
+        p = self.proc           # read once: stop() may set it to None from another thread
+        return p is not None and p.poll() is None
 
     def ended_by_itself(self):
         """The exit code when the miner ended without being stopped, else None."""
-        if self.proc is not None and not self.stopped_by_us:
-            code = self.proc.poll()
-            return code
+        p = self.proc
+        if p is not None and not self.stopped_by_us:
+            return p.poll()
         return None
 
     def start(self, address, threads):

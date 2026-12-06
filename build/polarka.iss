@@ -19,7 +19,7 @@ DisableProgramGroupPage=yes
 LicenseFile=..\LICENSE
 UninstallDisplayName=Polarka
 ; the program holds this mutex while it runs (app.py MUTEX_NAME): setup and uninstall wait for it to close
-AppMutex=PolarkaWindows
+AppMutex=PolarkaWindows,Global\PolarkaWindows
 CloseApplications=yes
 
 [Languages]

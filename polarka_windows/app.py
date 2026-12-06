@@ -24,7 +24,7 @@ EVERYTHING = 10 ** 18          # a day's limit that never binds: each payment is
 WALLET_EVERY_MS = 120_000
 MINER_EVERY_MS = 3_000
 POOL_EVERY_MS = 60_000
-MUTEX_NAME = "PolarkaWindows"  # also in build/polarka.iss (AppMutex)
+MUTEX_NAME = "PolarkaWindows"  # also in build/polarka.iss (AppMutex), with its Global\\ twin for other users' sessions
 
 
 def log_error(where, exc_info=None):
@@ -516,28 +516,45 @@ class App:
         row = ttk.Frame(frame)
         row.pack(anchor="e")
         send_button = ttk.Button(row, text=self.t("confirm_send"))
+        cancel_button = ttk.Button(row, text=self.t("cancel"))
+        state = {"checking": False, "cancelled": False}
+
+        def cancel():
+            if state["checking"]:
+                return          # while the password is checked the payment can no longer be called off half way
+            state["cancelled"] = True
+            win.destroy()
 
         def send(*a):
-            if send_button.instate(["disabled"]):
+            if state["checking"] or state["cancelled"]:
                 return
+            state["checking"] = True
             send_button.state(["disabled"])
+            cancel_button.state(["disabled"])
             note.configure(text=self.t("working"))
             given = pw.get()
 
             def checked(_):
-                # the password fits: the dialog closes and the payment goes, limited to the total that was shown
+                # the password fits: the dialog closes and the payment goes, limited to the total that was shown.
+                # A dialog that is gone was called off, and then nothing is paid (review of the fixes, 6 December).
+                if state["cancelled"] or not self.alive(win):
+                    return
                 win.destroy()
                 self.pay(to, amount, total)
 
             def wrong(err):
-                if not self.alive(win):
+                state["checking"] = False
+                if state["cancelled"] or not self.alive(win):
                     return
                 send_button.state(["!disabled"])
+                cancel_button.state(["!disabled"])
                 note.configure(text="")
                 self.say_error(err, parent=win)
             self.worker.run(lambda: self.check_password(given), checked, wrong)
         send_button.configure(command=send)
-        ttk.Button(row, text=self.t("cancel"), command=win.destroy).pack(side="left", padx=6)
+        cancel_button.configure(command=cancel)
+        win.protocol("WM_DELETE_WINDOW", cancel)
+        cancel_button.pack(side="left", padx=6)
         send_button.pack(side="left")
         pw.bind("<Return>", send)
 
@@ -670,8 +687,14 @@ class App:
                 if "accepted" in s:
                     self.mine_vars["mine_shares"].set("%d / %d" % (s.get("accepted", 0), s.get("rejected", 0)))
 
+            def read():
+                try:
+                    s = self.miner.summary()
+                except Exception:
+                    s = {}
+                self.worker.done.put((ok, s))       # always answers, so the next reading is asked for
             # its own thread: a miner that does not answer must not hold up a payment behind it
-            threading.Thread(target=lambda: self.worker.done.put((ok, self.miner.summary())), daemon=True).start()
+            threading.Thread(target=read, daemon=True).start()
         elif not running:
             self.mine_vars["mine_rate"].set("–")
         hints = []
@@ -741,9 +764,12 @@ def single_instance():
     k = ctypes.WinDLL("kernel32", use_last_error=True)
     k.CreateMutexW.restype = ctypes.c_void_p
     k.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
-    global _MUTEX
+    global _MUTEX, _GLOBAL_MUTEX
     _MUTEX = k.CreateMutexW(None, 0, MUTEX_NAME)
-    return ctypes.get_last_error() != 183          # ERROR_ALREADY_EXISTS
+    first = ctypes.get_last_error() != 183         # ERROR_ALREADY_EXISTS: another Polarka in this session
+    # the installer also looks for Global\PolarkaWindows, so that it waits for a Polarka of another signed-in user
+    _GLOBAL_MUTEX = k.CreateMutexW(None, 0, "Global\\" + MUTEX_NAME)
+    return first
 
 
 def main():

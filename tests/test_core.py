@@ -43,6 +43,11 @@ class SealTest(unittest.TestCase):
         value = seal.sealer(composed)("abandon ability")
         self.assertEqual(seal.unsealer(combining)(value), "abandon ability")
 
+    def test_an_older_shorter_password_still_opens(self):
+        value = seal.sealer("correct horse")("abandon ability")
+        with mock.patch.object(seal, "MIN_PASSWORD", 20):
+            self.assertEqual(seal.unsealer("correct horse")(value), "abandon ability")
+
     def test_short_password_is_refused_before_anything_is_made(self):
         with self.assertRaises(Refused) as e:
             seal.sealer("nine char")
@@ -94,9 +99,9 @@ class WalletFilesTest(unittest.TestCase):
 class MoneyTest(unittest.TestCase):
     def test_amounts(self):
         for text, value in (("12", 12 * 10 ** 8), ("0.5", 5 * 10 ** 7), ("0,5", 5 * 10 ** 7), (" 2,25 ", 225 * 10 ** 6),
-                            ("0,125", 125 * 10 ** 5), ("1.00000001", 10 ** 8 + 1), ("1.000", 10 ** 8)):
+                            ("0,125", 125 * 10 ** 5), ("0.125", 125 * 10 ** 5), ("1.00000001", 10 ** 8 + 1), ("1.5", 15 * 10 ** 7)):
             self.assertEqual(money.parse_amount(text), value, text)
-        for text in ("", "0", "0,0", "1,000", "12,500", "1 000", "1.000,5", "1,2,3", "-1", "1e3", "0.000000001", "abc"):
+        for text in ("", "0", "0,0", "1,000", "12,500", "1.000", "2.500", "1 000", "1.000,5", "1,2,3", "-1", "1e3", "0.000000001", "abc"):
             with self.assertRaises(Refused, msg=text):
                 money.parse_amount(text)
 

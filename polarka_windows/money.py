@@ -14,8 +14,8 @@ def parse_amount(text):
     if not _PLAIN.match(t):
         raise Refused("AMOUNT", "an amount is digits with at most one decimal point or comma and 8 decimals")
     head, _, tail = t.replace(",", ".").partition(".")
-    if "," in t and len(tail) == 3 and head != "0":
-        raise Refused("AMOUNT", "a comma followed by three digits could be a thousands separator")
+    if len(tail) == 3 and head != "0":
+        raise Refused("AMOUNT", "a comma or point followed by three digits could be a thousands separator")
     value = units(t.replace(",", "."))
     if value <= 0:
         raise Refused("AMOUNT", "nothing to send")

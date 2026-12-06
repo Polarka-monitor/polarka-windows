@@ -28,9 +28,14 @@ N, R, P = 2 ** 15, 8, 1
 MIN_PASSWORD = 10
 
 
-def _key(password, salt, n=N, r=R, p=P):
+def _check_length(password):
     if not isinstance(password, str) or len(password) < MIN_PASSWORD:
         raise Refused("PASSWORD", "the password has at least %d characters" % MIN_PASSWORD)
+
+
+def _key(password, salt, n=N, r=R, p=P):
+    if not isinstance(password, str):
+        raise Refused("PASSWORD", "no password")
     # Czech letters can come typed in two forms (composed or with a combining mark); both make the same key
     password = unicodedata.normalize("NFC", password)
     return hashlib.scrypt(password.encode("utf-8"), salt=salt, n=n, r=r, p=p, maxmem=128 * 1024 * 1024, dklen=32)
@@ -114,7 +119,7 @@ def _dev_open(blob, key):
 
 def sealer(password):
     """A seal function for Wallet.create: words -> the value kept in wallet.json."""
-    _key(password, b"\0" * 16, n=2 ** 4)        # refuses a short password before anything is made
+    _check_length(password)             # a new password is long enough; opening takes whatever was set then
 
     def seal(words):
         salt = os.urandom(16)
