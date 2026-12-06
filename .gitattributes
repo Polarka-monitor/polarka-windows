@@ -1,0 +1,2 @@
+# No line-ending conversion anywhere: english.txt is checked by its SHA-256, and the build must use the files as committed
+* -text
