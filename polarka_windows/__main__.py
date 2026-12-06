@@ -56,7 +56,15 @@ def selftest(report):
 
 
 if "--selftest" in sys.argv:
-    sys.exit(selftest(sys.argv[sys.argv.index("--selftest") + 1]))
+    _report = sys.argv[sys.argv.index("--selftest") + 1]
+    try:
+        sys.exit(selftest(_report))
+    except Exception as _e:              # a windowed program must not wait on an error dialog nobody sees
+        import json
+        import traceback
+        with open(_report, "w") as _f:
+            json.dump({"ok": False, "error": "%s: %s" % (type(_e).__name__, _e), "trace": traceback.format_exc()}, _f, indent=1)
+        sys.exit(2)
 
 from polarka_windows.app import main  # noqa: E402
 
