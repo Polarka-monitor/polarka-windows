@@ -1,0 +1,70 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Tests (DPAPI for real)
+        run: python -m unittest -v tests.test_core
+      - name: IronMiner from third_party, checked
+        run: python build/fetch_ironminer.py
+      - name: PyInstaller
+        run: |
+          python -m pip install pyinstaller==6.11.1
+          pyinstaller --noconfirm build/polarka.spec
+      - name: Self-test of the built program
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\Polarka\Polarka.exe -ArgumentList "--selftest", "$env:RUNNER_TEMP\selftest.json" -Wait -PassThru
+          Get-Content "$env:RUNNER_TEMP\selftest.json"
+          if ($p.ExitCode -ne 0) { exit 1 }
+      - name: Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $v = python -c "import polarka_windows; print(polarka_windows.__version__)"
+          $env:POLARKA_VERSION = $v
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+          & $iscc build\polarka.iss
+          Compress-Archive -Path dist\Polarka -DestinationPath "dist\Polarka-$v-windows-x86_64.zip"
+          Copy-Item third_party\ironminer-1.0.23\truenorth-ironminer-ironminer-v1.0.23.tar.gz dist\
+          Get-ChildItem dist -File | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } | Set-Content -Encoding ascii dist\SHA256SUMS
+          Get-Content dist\SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: polarka-windows
+          path: |
+            dist/*.exe
+            dist/*.zip
+            dist/*.tar.gz
+            dist/SHA256SUMS
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: polarka-windows
+          path: dist
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "Polarka for Windows $GITHUB_REF_NAME" --notes "Draft; see README.md." dist/*
